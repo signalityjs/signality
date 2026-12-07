@@ -1,3 +1,21 @@
+## 0.5.1 (2026-12-07)
+
+### 🚀 Features
+
+- **core:** rename `title` to `pageTitle` ([#257](https://github.com/signalityjs/signality/pull/257))
+- **core:** `listener` add WebSocketEventMap overload ([#265](https://github.com/signalityjs/signality/pull/265))
+- **core:** `eyeDropper` rename `sRGBHex` to `value` ([#267](https://github.com/signalityjs/signality/pull/267))
+- **core:** rename `fps` to `fpsMonitor` and `.fps()` to `.value()` ([#268](https://github.com/signalityjs/signality/pull/268))
+
+### 🩹 Fixes
+
+- **core:** `eyeDropper` keep the latest abort controller when an earlier open settles ([#250](https://github.com/signalityjs/signality/pull/250))
+- **core:** `fullscreen` derive `isActive` lazily from the target ([#252](https://github.com/signalityjs/signality/pull/252))
+- **core:** `fullscreen` resolve the fullscreen element through shadow roots ([#259](https://github.com/signalityjs/signality/pull/259))
+- **core:** `fullscreen` join the pending transition instead of racing it ([#261](https://github.com/signalityjs/signality/pull/261))
+- **core:** `listener` index media query events off `MediaQueryListEventMap` ([#263](https://github.com/signalityjs/signality/pull/263))
+- **core:** `url` resolve the absolute origin from REQUEST during SSR ([#266](https://github.com/signalityjs/signality/pull/266))
+
 ## 0.5.0 (2026-08-23)
 
 ### 🚀 Features
