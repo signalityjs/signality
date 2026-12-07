@@ -19,6 +19,11 @@
       "preVersionCommand": "pnpm build"
     },
     "releaseTagPattern": "v{version}",
+    "conventionalCommits": {
+      "types": {
+        "perf": false
+      }
+    },
     "changelog": {
       "automaticFromRef": true,
       "workspaceChangelog": {
