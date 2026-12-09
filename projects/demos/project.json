@@ -6,7 +6,7 @@
   "sourceRoot": "projects/demos/src",
   "targets": {
     "build": {
-      "executor": "@angular-devkit/build-angular:application",
+      "executor": "@angular/build:application",
       "outputs": ["{options.outputPath}"],
       "options": {
         "outputPath": "dist/demos",
@@ -43,7 +43,7 @@
       "defaultConfiguration": "production"
     },
     "buildElements": {
-      "executor": "@angular-devkit/build-angular:application",
+      "executor": "@angular/build:application",
       "outputs": ["{options.outputPath}"],
       "options": {
         "outputPath": "projects/docs/public/demos",
@@ -68,7 +68,7 @@
       }
     },
     "serve": {
-      "executor": "@angular-devkit/build-angular:dev-server",
+      "executor": "@angular/build:dev-server",
       "configurations": {
         "production": {
           "buildTarget": "demos:build:production"

@@ -5,7 +5,7 @@
   "projectType": "library",
   "targets": {
     "build": {
-      "executor": "@angular-devkit/build-angular:ng-packagr",
+      "executor": "@angular/build:ng-packagr",
       "outputs": ["{workspaceRoot}/dist/projects/{projectRoot}"],
       "options": {
         "tsConfig": "tsconfig.prod.json",
