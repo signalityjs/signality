@@ -46,13 +46,6 @@ export interface OnKeyOptions extends WithInjector {
   readonly eventName?: 'keydown' | 'keyup';
 
   /**
-   * Register the listener as passive.
-   * @default false
-   * @deprecated Use the `onKey.passive(...)` modifier instead. Will be removed in 1.0.
-   */
-  readonly passive?: boolean;
-
-  /**
    * Ignore repeated events while the key is being held down (`event.repeat`).
    * @default false
    */
@@ -165,8 +158,7 @@ function onKeyImpl(applied: InternalOnKeyModifiers, ...args: unknown[]): OnKeyRe
     if (applied.capture) {
       listenerFn = listenerFn.capture;
     }
-    // @TODO: remove `options?.passive` in 1.0
-    if (applied.passive || options?.passive) {
+    if (applied.passive) {
       listenerFn = listenerFn.passive;
     }
 

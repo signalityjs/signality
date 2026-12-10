@@ -538,22 +538,6 @@ describe(onKey.name, () => {
     });
   });
 
-  describe('passive option (deprecated)', () => {
-    it('should still register a passive listener', () => {
-      const addEventListenerSpy = jest.spyOn(window, 'addEventListener');
-
-      setup('a', { passive: true });
-
-      expect(addEventListenerSpy).toHaveBeenCalledWith(
-        'keydown',
-        expect.any(Function),
-        expect.objectContaining({ passive: true })
-      );
-
-      addEventListenerSpy.mockRestore();
-    });
-  });
-
   describe('modifier: prevent', () => {
     it('should prevent the default action of matching events', () => {
       const handler = jest.fn();
