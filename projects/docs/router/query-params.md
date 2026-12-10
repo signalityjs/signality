@@ -72,7 +72,7 @@ The options object extends [`CreateSignalOptions<T>`](https://angular.dev/api/co
 |--------------|----------------------------------------------------------------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `equal`      | [`ValueEqualityFn<T>`](https://angular.dev/api/core/ValueEqualityFn) | -       | Custom equality function ([see more](https://angular.dev/guide/signals#signal-equality-functions))                                                                                         |
 | `debugName`  | `string`                                                             | -       | Debug name for the signal (development only)                                                                                                                                               |
-| `schema`     | `QueryParamsValidator<T>`                                            | -       | **Optional.** Validator schema for runtime validation. When provided, returns `QueryParamsRef<T>` instead of `WritableSignal<T>`. See [Schema validation](#schema-validation) for details. |
+| `schema`     | `QueryParamsValidator<T>` \| `StandardSchemaV1<unknown, T>`            | -       | **Optional.** Validator schema for runtime validation (a `parse` validator or any [Standard Schema](https://standardschema.dev)). When provided, returns `QueryParamsRef<T>` instead of `WritableSignal<T>`. See [Schema validation](#schema-validation) for details. |
 | `injector`   | [`Injector`](https://angular.dev/api/core/Injector)                  | -       | Optional injector for DI context                                                                                                                                                           |
 | `replaceUrl` | `boolean`                                                            | `false` | When `true`, updating the query parameters will replace the current state in history. ([see more](https://developer.mozilla.org/en-US/docs/Web/API/History/replaceState))                  |
 
@@ -211,6 +211,23 @@ const pageSchema = {
 };
 ```
 
+#### Standard Schema
+
+Any schema library that implements [Standard Schema](https://standardschema.dev) (Zod, Valibot, ArkType, ...) works without a wrapper:
+
+```typescript
+import * as v from 'valibot';
+
+const searchSchema = v.object({
+  q: v.optional(v.string()),
+  page: v.optional(v.pipe(v.string(), v.transform(Number)), '1'),
+});
+
+readonly params = queryParams({ schema: searchSchema });
+```
+
+When validation fails, `error()` contains a `QueryParamsSchemaError` with the reported `issues`. Schemas must validate synchronously: an asynchronous schema is reported as invalid. If a schema implements both `parse` and Standard Schema, `parse` is used.
+
 ## SSR Compatibility
 
 On the server, the signal initializes with the query params from the [snapshot](https://angular.dev/guide/routing/read-route-state#understanding-route-snapshots).
@@ -220,6 +237,18 @@ On the server, the signal initializes with the query params from the [snapshot](
 ```typescript
 interface QueryParamsValidator<T> {
   parse(data: unknown): T;
+}
+
+interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => StandardSchemaV1Result<Output> | Promise<StandardSchemaV1Result<Output>>;
+  };
+}
+
+class QueryParamsSchemaError extends Error {
+  readonly issues: ReadonlyArray<{ message: string; path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>;
 }
 
 interface QueryParamsRef<T> {
@@ -233,7 +262,7 @@ type QueryParamsOptions<T extends Record<string, any> = Record<string, any>> = C
   Pick<NavigationExtras, 'replaceUrl'>;
 
 type QueryParamsWithSchemaOptions<T extends Record<string, any> = Record<string, any>> = QueryParamsOptions<T> & {
-  readonly schema: QueryParamsValidator<T>;
+  readonly schema: QueryParamsValidator<T> | StandardSchemaV1<unknown, T>;
 };
 
 function queryParams<T extends Record<string, any> = Record<string, any>>(

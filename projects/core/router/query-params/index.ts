@@ -20,6 +20,40 @@ export interface QueryParamsValidator<T> {
   parse(data: unknown): T;
 }
 
+/**
+ * Subset of the [Standard Schema](https://standardschema.dev) specification (v1) that
+ * `queryParams` relies on. Declared here so no extra dependency is required.
+ */
+export interface StandardSchemaV1<Input = unknown, Output = Input> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown
+    ) => StandardSchemaV1Result<Output> | Promise<StandardSchemaV1Result<Output>>;
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+  };
+}
+
+export type StandardSchemaV1Result<Output> =
+  | { readonly value: Output; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardSchemaV1Issue> };
+
+export interface StandardSchemaV1Issue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+}
+
+/**
+ * Error exposed through `QueryParamsRef.error` when a Standard Schema reports issues.
+ */
+export class QueryParamsSchemaError extends Error {
+  constructor(readonly issues: ReadonlyArray<StandardSchemaV1Issue>) {
+    super(issues.map(issue => issue.message).join('; '));
+    this.name = 'QueryParamsSchemaError';
+  }
+}
+
 export interface QueryParamsRef<T> {
   /**
    * Writable signal containing validated query parameters.
@@ -47,9 +81,37 @@ export type QueryParamsOptions<T extends Params = Params> = CreateSignalOptions<
   Pick<NavigationExtras, 'replaceUrl'>;
 
 export type QueryParamsWithSchemaOptions<T extends Params = Params> = QueryParamsOptions<T> & {
-  /** Validator schema (e.g., Zod schema) */
-  readonly schema: QueryParamsValidator<T>;
+  /**
+   * Validator schema. Either an object with a `parse` method (e.g., a Zod schema) or any
+   * [Standard Schema](https://standardschema.dev) compliant schema (Zod, Valibot, ArkType, ...).
+   *
+   * When both are implemented, `parse` takes precedence. Standard Schemas must validate
+   * synchronously.
+   */
+  readonly schema: QueryParamsValidator<T> | StandardSchemaV1<unknown, T>;
 };
+
+function parseWithSchema<T>(
+  schema: QueryParamsWithSchemaOptions<Params>['schema'],
+  data: unknown
+): T {
+  if ('parse' in schema && typeof schema.parse === 'function') {
+    return schema.parse(data) as T;
+  }
+
+  const result = (schema as StandardSchemaV1<unknown, T>)['~standard'].validate(data);
+
+  if (result instanceof Promise) {
+    result.catch(() => undefined);
+    throw new TypeError('`queryParams` does not support schemas that validate asynchronously.');
+  }
+
+  if (result.issues) {
+    throw new QueryParamsSchemaError(result.issues);
+  }
+
+  return result.value;
+}
 
 /**
  * Reactive wrapper around the [Angular Router](https://angular.dev/guide/routing) query parameters.
@@ -161,7 +223,7 @@ export function queryParams<T extends Params = Params>(
       const value = rawParams();
 
       try {
-        return { valid: true, value: schema.parse(value), error: null } as const;
+        return { valid: true, value: parseWithSchema<T>(schema, value), error: null } as const;
       } catch (error) {
         return { valid: false, value, error } as const;
       }

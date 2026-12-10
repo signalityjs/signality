@@ -1,7 +1,13 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
-import { queryParams, QueryParamsValidator } from './index';
+import {
+  queryParams,
+  QueryParamsSchemaError,
+  type QueryParamsValidator,
+  type StandardSchemaV1,
+  type StandardSchemaV1Result,
+} from './index';
 
 describe(queryParams.name, () => {
   @Component({ template: '' })
@@ -341,6 +347,108 @@ describe(queryParams.name, () => {
       expect(component.params.isValid()).toBe(true);
       expect(component.params.error()).toBeNull();
       expect(component.params.value()).toEqual({ page: 2 });
+    });
+  });
+
+  describe('with a Standard Schema', () => {
+    const createSchema = (
+      validate: (
+        value: unknown
+      ) =>
+        | StandardSchemaV1Result<{ page: number }>
+        | Promise<StandardSchemaV1Result<{ page: number }>>
+    ): StandardSchemaV1<unknown, { page: number }> => ({
+      '~standard': { version: 1, vendor: 'test', validate },
+    });
+
+    const pageSchema = createSchema(data => {
+      const page = Number((data as { page?: string }).page ?? '1');
+
+      return Number.isInteger(page) && page > 0
+        ? { value: { page } }
+        : { issues: [{ message: '`page` must be a positive integer', path: ['page'] }] };
+    });
+
+    const createComponent = (schema: StandardSchemaV1<unknown, { page: number }>) => {
+      @Component({ template: '' })
+      class TestComponent {
+        readonly params = queryParams({ schema });
+      }
+
+      const fixture = TestBed.createComponent(TestComponent);
+      fixture.detectChanges();
+      return fixture;
+    };
+
+    it('should validate the initial query params', async () => {
+      await TestBed.inject(Router).navigate([], { queryParams: { page: '3' } });
+      const { params } = createComponent(pageSchema).componentInstance;
+
+      expect(params.isValid()).toBe(true);
+      expect(params.error()).toBeNull();
+      expect(params.value()).toEqual({ page: 3 });
+    });
+
+    it('should expose the issues as a `QueryParamsSchemaError`', async () => {
+      await TestBed.inject(Router).navigate([], { queryParams: { page: '-1' } });
+      const { params } = createComponent(pageSchema).componentInstance;
+
+      expect(params.isValid()).toBe(false);
+      expect(params.error()).toBeInstanceOf(QueryParamsSchemaError);
+      expect((params.error() as QueryParamsSchemaError).issues).toEqual([
+        { message: '`page` must be a positive integer', path: ['page'] },
+      ]);
+      expect((params.error() as QueryParamsSchemaError).message).toBe(
+        '`page` must be a positive integer'
+      );
+      expect(() => params.value()).toThrow(QueryParamsSchemaError);
+    });
+
+    it('should recover when the query params become valid', async () => {
+      const router = TestBed.inject(Router);
+      await router.navigate([], { queryParams: { page: 'abc' } });
+      const { params } = createComponent(pageSchema).componentInstance;
+
+      expect(params.isValid()).toBe(false);
+
+      await router.navigate([], { queryParams: { page: '2' } });
+
+      expect(params.isValid()).toBe(true);
+      expect(params.error()).toBeNull();
+      expect(params.value()).toEqual({ page: 2 });
+    });
+
+    it('should navigate and stay in sync when written', async () => {
+      const router = TestBed.inject(Router);
+      const fixture = createComponent(pageSchema);
+
+      fixture.componentInstance.params.value.set({ page: 5 });
+      await fixture.whenStable();
+
+      expect(router.url).toBe('/?page=5');
+      expect(fixture.componentInstance.params.value()).toEqual({ page: 5 });
+    });
+
+    it('should treat a schema that validates asynchronously as invalid', () => {
+      const asyncSchema = createSchema(async () => ({ value: { page: 1 } }));
+      const { params } = createComponent(asyncSchema).componentInstance;
+
+      expect(params.isValid()).toBe(false);
+      expect(params.error()).toBeInstanceOf(TypeError);
+      expect((params.error() as TypeError).message).toContain('asynchronously');
+    });
+
+    it('should prefer `parse` when the schema also implements Standard Schema', () => {
+      const validate = jest.fn(() => ({ value: { page: 99 } }));
+      const schema = {
+        parse: jest.fn(() => ({ page: 1 })),
+        ...createSchema(validate),
+      };
+
+      const { params } = createComponent(schema).componentInstance;
+
+      expect(params.value()).toEqual({ page: 1 });
+      expect(validate).not.toHaveBeenCalled();
     });
   });
 });
