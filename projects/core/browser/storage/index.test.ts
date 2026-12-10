@@ -1,4 +1,4 @@
-import { Component, signal, type Type } from '@angular/core';
+import { Component, ErrorHandler, signal, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Serializers, storage } from './index';
 
@@ -357,6 +357,276 @@ describe(storage.name, () => {
       window.dispatchEvent(storageEvent);
 
       expect(component.shared()).toBe('updated');
+    });
+  });
+
+  describe('Serializers', () => {
+    it.each(['12abc', '1,5', '', ' ', 'null'])('number should reject %j', raw => {
+      expect(() => Serializers.number.read(raw)).toThrow(SyntaxError);
+    });
+
+    it.each([
+      ['42', 42],
+      ['-1.5', -1.5],
+      ['1e+21', 1e21],
+      ['Infinity', Infinity],
+      ['-Infinity', -Infinity],
+    ])('number should read %j', (raw, expected) => {
+      expect(Serializers.number.read(raw)).toBe(expected);
+    });
+
+    it('number should read NaN', () => {
+      expect(Serializers.number.read('NaN')).toBeNaN();
+    });
+
+    it.each(['abc', '', 'TRUE', '1'])('boolean should reject %j', raw => {
+      expect(() => Serializers.boolean.read(raw)).toThrow(SyntaxError);
+    });
+
+    it('boolean should read true and false', () => {
+      expect(Serializers.boolean.read('true')).toBe(true);
+      expect(Serializers.boolean.read('false')).toBe(false);
+    });
+
+    it.each(['', ' ', '1.5', 'abc'])('bigint should reject %j', raw => {
+      expect(() => Serializers.bigint.read(raw)).toThrow(SyntaxError);
+    });
+
+    it('bigint should read an integer', () => {
+      expect(Serializers.bigint.read('12')).toBe(12n);
+    });
+
+    it.each(['abc', ''])('date should reject %j', raw => {
+      expect(() => Serializers.date.read(raw)).toThrow(SyntaxError);
+    });
+
+    it.each(['null', '"ab"', '{}'])('map and set should reject %j', raw => {
+      expect(() => Serializers.map.read(raw)).toThrow(TypeError);
+      expect(() => Serializers.set.read(raw)).toThrow(TypeError);
+    });
+  });
+
+  describe('read errors', () => {
+    let handleError: jest.Mock;
+
+    beforeEach(() => {
+      handleError = jest.fn();
+      TestBed.configureTestingModule({
+        providers: [{ provide: ErrorHandler, useValue: { handleError } }],
+      });
+    });
+
+    // Each component gets its own template so Angular doesn't report a component ID collision.
+    @Component({ template: '<i>{{ settings().theme }}</i>' })
+    class SettingsComponent {
+      readonly settings = storage('settings', { theme: 'dark' });
+    }
+
+    @Component({ template: '<b>{{ count() }}</b>' })
+    class CountComponent {
+      readonly count = storage('count', 0);
+    }
+
+    @Component({ template: '<s>{{ lastVisit().getTime() }}</s>' })
+    class LastVisitComponent {
+      readonly lastVisit = storage('lastVisit', new Date('2024-01-01'));
+    }
+
+    @Component({ template: '<u>{{ value().theme }}</u>' })
+    class ReactiveKeyComponent {
+      readonly keySignal = signal('first');
+      readonly value = storage(this.keySignal, { theme: 'dark' });
+    }
+
+    @Component({ template: '<q>{{ tags().length }}</q>' })
+    class TagsComponent {
+      readonly tags = storage('tags', ['angular']);
+    }
+
+    @Component({ template: '<small>{{ day().getTime() }}</small>' })
+    class InvalidDateComponent {
+      readonly day = storage('day', new Date(NaN));
+    }
+
+    const createComponent = <T>(type: Type<T>): T => {
+      const fixture = TestBed.createComponent(type);
+      fixture.detectChanges();
+      return fixture.componentInstance;
+    };
+
+    const failSetItem = () => {
+      jest.mocked(window.localStorage.setItem).mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+    };
+
+    const expectReported = (key: string, causeType: abstract new (...args: any[]) => unknown) => {
+      expect(handleError).toHaveBeenCalledTimes(1);
+
+      const [error] = handleError.mock.calls[0];
+      expect(error.message).toBe(`[storage] Failed to read "${key}"`);
+      expect(error.cause).toBeInstanceOf(causeType);
+    };
+
+    it('should fall back to the initial value when the stored value is not valid JSON', () => {
+      mockLocalStorage['settings'] = '{"theme":';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expectReported('settings', SyntaxError);
+      expect(mockLocalStorage['settings']).toBe('{"theme":');
+    });
+
+    it.each(['"light"', 'null', '[1]'])('should fall back when an object default reads %s', raw => {
+      mockLocalStorage['settings'] = raw;
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expectReported('settings', TypeError);
+    });
+
+    it('should fall back when an array default reads a non-array value', () => {
+      mockLocalStorage['tags'] = '{"0":"vue"}';
+
+      expect(createComponent(TagsComponent).tags()).toEqual(['angular']);
+      expectReported('tags', TypeError);
+    });
+
+    it('should fall back when a number cannot be parsed', () => {
+      mockLocalStorage['count'] = 'abc';
+
+      expect(createComponent(CountComponent).count()).toBe(0);
+      expectReported('count', SyntaxError);
+    });
+
+    it('should fall back when a date cannot be parsed', () => {
+      mockLocalStorage['lastVisit'] = 'yesterday';
+
+      expect(createComponent(LastVisitComponent).lastVisit()).toEqual(new Date('2024-01-01'));
+      expectReported('lastVisit', SyntaxError);
+    });
+
+    it('should report and keep the initial value when it cannot be written', () => {
+      // A non-empty storage that rejects writes is full, which `storage()` still treats as available.
+      mockLocalStorage['other'] = 'value';
+      failSetItem();
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expect(handleError).toHaveBeenCalledTimes(1);
+
+      const [error] = handleError.mock.calls[0];
+      expect(error.message).toBe('[storage] Failed to write the initial value for "settings"');
+      expect(error.cause).toBeInstanceOf(DOMException);
+    });
+
+    it('should report a failed initial write after a reactive key change', () => {
+      mockLocalStorage['first'] = '{"theme":"light"}';
+      const fixture = TestBed.createComponent(ReactiveKeyComponent);
+      fixture.detectChanges();
+      failSetItem();
+
+      fixture.componentInstance.keySignal.set('missing');
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.value()).toEqual({ theme: 'dark' });
+      expect(handleError).toHaveBeenCalledTimes(1);
+      expect(handleError.mock.calls[0][0].message).toBe(
+        '[storage] Failed to write the initial value for "missing"'
+      );
+    });
+
+    it('should still throw when the initial value cannot be serialized', () => {
+      expect(() => createComponent(InvalidDateComponent)).toThrow(RangeError);
+      expect(handleError).not.toHaveBeenCalled();
+    });
+
+    it('should fall back when a reactive key points to an unreadable value', () => {
+      mockLocalStorage['first'] = '{"theme":"light"}';
+      mockLocalStorage['second'] = '{"theme":';
+      const fixture = TestBed.createComponent(ReactiveKeyComponent);
+      fixture.detectChanges();
+
+      fixture.componentInstance.keySignal.set('second');
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.value()).toEqual({ theme: 'dark' });
+      expectReported('second', SyntaxError);
+    });
+
+    it('should keep the current value when a synced value cannot be read', () => {
+      const component = createComponent(SettingsComponent);
+      component.settings.set({ theme: 'light' });
+
+      const storageEvent = new StorageEvent('storage');
+      Object.defineProperties(storageEvent, {
+        key: { value: 'settings' },
+        newValue: { value: '{"theme":' },
+        oldValue: { value: '{"theme":"light"}' },
+        storageArea: { value: window.localStorage },
+      });
+      window.dispatchEvent(storageEvent);
+
+      expect(component.settings()).toEqual({ theme: 'light' });
+      expectReported('settings', SyntaxError);
+    });
+
+    it('should keep the current value when a same-document change cannot be read', () => {
+      const component = createComponent(SettingsComponent);
+      component.settings.set({ theme: 'light' });
+
+      window.dispatchEvent(
+        new CustomEvent('signality-storage', {
+          detail: {
+            key: 'settings',
+            oldValue: '{"theme":"light"}',
+            newValue: '{"theme":',
+            storageArea: window.localStorage,
+          },
+        })
+      );
+
+      expect(component.settings()).toEqual({ theme: 'light' });
+      expectReported('settings', SyntaxError);
+    });
+
+    it('should still throw when set() cannot write', () => {
+      const component = createComponent(SettingsComponent);
+      failSetItem();
+
+      expect(() => component.settings.set({ theme: 'light' })).toThrow('Quota exceeded');
+      expect(handleError).not.toHaveBeenCalled();
+    });
+
+    it('should support a custom ErrorHandler that itself uses storage()', () => {
+      TestBed.overrideProvider(ErrorHandler, {
+        useFactory: () => {
+          const lastError = storage('lastError', '');
+          return { handleError: (error: Error) => lastError.set(error.message) };
+        },
+      });
+      mockLocalStorage['settings'] = '{"theme":';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expect(mockLocalStorage['lastError']).toBe('[storage] Failed to read "settings"');
+    });
+
+    it('should log to the console when the ErrorHandler cannot be created yet', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      TestBed.overrideProvider(ErrorHandler, {
+        useFactory: () => {
+          const lastError = storage('lastError', { message: '' });
+          return { handleError: (error: Error) => lastError.set({ message: error.message }) };
+        },
+      });
+      mockLocalStorage['settings'] = '{"theme":';
+      mockLocalStorage['lastError'] = '{"message":';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expect(consoleError).toHaveBeenCalledTimes(1);
+      expect(consoleError.mock.calls[0][0]).toMatchObject({
+        message: '[storage] Failed to read "lastError"',
+      });
+      expect(mockLocalStorage['lastError']).toBe(
+        '{"message":"[storage] Failed to read \\"settings\\""}'
+      );
     });
   });
 
