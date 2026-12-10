@@ -1,4 +1,10 @@
-import { type CreateSignalOptions, isSignal, signal, type WritableSignal } from '@angular/core';
+import {
+  type CreateSignalOptions,
+  ErrorHandler,
+  isSignal,
+  signal,
+  type WritableSignal,
+} from '@angular/core';
 import { isPlainObject, setupContext } from '@signality/core/internal';
 import { toValue } from '@signality/core/utilities';
 import type { MaybeSignal, WithInjector } from '@signality/core/types';
@@ -101,6 +107,10 @@ interface StorageEventLike {
  * @param options - Configuration options
  * @returns A WritableSignal that automatically syncs with storage
  *
+ * @remarks
+ * A stored value that can't be read does not throw: the signal falls back to `initialValue`
+ * and the error is passed to Angular's `ErrorHandler`. Writes through `set()`/`update()` throw.
+ *
  * @example
  * Basic usage with automatic serialization:
  * ```typescript
@@ -134,7 +144,7 @@ export function storage<T>(
 ): WritableSignal<T> {
   const { runInContext } = setupContext(options?.injector, storage);
 
-  return runInContext(({ isServer }) => {
+  return runInContext(({ isServer, injector }) => {
     const type = options?.type ?? 'local';
 
     if (isServer || !storageAvailable(type)) {
@@ -153,12 +163,22 @@ export function storage<T>(
 
     const serializer = resolveSerializer(initialValue, options);
 
+    // Resolved lazily: a custom ErrorHandler may itself depend on `storage()`.
+    const reportReadError = (storageKey: string, cause: unknown): void => {
+      injector
+        .get(ErrorHandler)
+        .handleError(new Error(`[storage] Failed to read "${storageKey}"`, { cause }));
+    };
+
     const processValue = (storedValue: T) => {
       if (options?.mergeResolver) {
         return options.mergeResolver(storedValue, initialValue);
       }
 
       if (isPlainObject(initialValue)) {
+        if (typeof storedValue !== 'object' || storedValue === null || Array.isArray(storedValue)) {
+          throw new TypeError('The stored value is not an object');
+        }
         return { ...initialValue, ...storedValue };
       }
 
@@ -166,16 +186,21 @@ export function storage<T>(
     };
 
     const readValue = (storageKey: string): T => {
-      const raw = targetStorage.getItem(storageKey);
+      try {
+        const raw = targetStorage.getItem(storageKey);
 
-      if (raw === null) {
-        if (initialValue != null) {
-          writeValue(initialValue);
+        if (raw === null) {
+          if (initialValue != null) {
+            writeValue(initialValue);
+          }
+          return initialValue;
         }
+
+        return processValue(serializer.read(raw));
+      } catch (error) {
+        reportReadError(storageKey, error);
         return initialValue;
       }
-
-      return processValue(serializer.read(raw));
     };
 
     const dispatchStorageEvent = (
@@ -209,10 +234,14 @@ export function storage<T>(
       const currKey = toValue(key);
 
       if (event.key === currKey && event.storageArea === targetStorage) {
-        const newValue =
-          event.newValue === null ? initialValue : processValue(serializer.read(event.newValue));
+        try {
+          const newValue =
+            event.newValue === null ? initialValue : processValue(serializer.read(event.newValue));
 
-        source.set(newValue);
+          source.set(newValue);
+        } catch (error) {
+          reportReadError(currKey, error);
+        }
       }
     };
 
@@ -257,7 +286,12 @@ export const Serializers = {
       if (v === 'Infinity') return Infinity;
       if (v === '-Infinity') return -Infinity;
       if (v === 'NaN') return NaN;
-      return Number.parseFloat(v);
+
+      const value = Number.parseFloat(v);
+      if (Number.isNaN(value)) {
+        throw new SyntaxError(`"${v}" is not a number`);
+      }
+      return value;
     },
     write: (v: number): string => {
       if (Number.isNaN(v)) return 'NaN';
@@ -281,7 +315,13 @@ export const Serializers = {
    * Date serializer - uses ISO 8601 format for maximum compatibility.
    */
   date: {
-    read: (v: string): Date => new Date(v),
+    read: (v: string): Date => {
+      const date = new Date(v);
+      if (Number.isNaN(date.getTime())) {
+        throw new SyntaxError(`"${v}" is not a valid date`);
+      }
+      return date;
+    },
     write: (v: Date): string => v.toISOString(),
   } satisfies Serializer<Date>,
 

@@ -247,6 +247,29 @@ export class SessionDemo {
 }
 ```
 
+## Read errors
+
+A stored value that can't be read doesn't break the component: invalid JSON, a number or date that doesn't parse, or a non-object value for an object default. The signal falls back to the initial value and the error goes to Angular's [`ErrorHandler`](https://angular.dev/api/core/ErrorHandler) with the key in its message. The same happens when the initial value can't be written because storage is full.
+
+The stored value is left as is until the next `set()`, so the error is reported on every load until then. To handle it yourself, catch inside a custom serializer:
+
+```angular-ts
+const settings = storage('settings', defaultSettings, {
+  serializer: {
+    write: value => JSON.stringify(value),
+    read: raw => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return defaultSettings;
+      }
+    },
+  },
+});
+```
+
+Writes through `set()` and `update()` still throw, for example with `QuotaExceededError`.
+
 ## SSR Compatibility
 
 On the server, the utility uses an in-memory store that doesn't persist. The initial value is used, and changes are kept in memory during the request.

@@ -1,4 +1,4 @@
-import { Component, signal, type Type } from '@angular/core';
+import { Component, ErrorHandler, signal, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { Serializers, storage } from './index';
 
@@ -357,6 +357,147 @@ describe(storage.name, () => {
       window.dispatchEvent(storageEvent);
 
       expect(component.shared()).toBe('updated');
+    });
+  });
+
+  describe('read errors', () => {
+    let handleError: jest.Mock;
+
+    beforeEach(() => {
+      handleError = jest.fn();
+      TestBed.configureTestingModule({
+        providers: [{ provide: ErrorHandler, useValue: { handleError } }],
+      });
+    });
+
+    @Component({ template: '<i>{{ settings().theme }}</i>' })
+    class SettingsComponent {
+      readonly settings = storage('settings', { theme: 'dark' });
+    }
+
+    @Component({ template: '<b>{{ count() }}</b>' })
+    class CountComponent {
+      readonly count = storage('count', 0);
+    }
+
+    @Component({ template: '<s>{{ lastVisit().getTime() }}</s>' })
+    class LastVisitComponent {
+      readonly lastVisit = storage('lastVisit', new Date('2024-01-01'));
+    }
+
+    @Component({ template: '<u>{{ value().theme }}</u>' })
+    class ReactiveKeyComponent {
+      readonly keySignal = signal('first');
+      readonly value = storage(this.keySignal, { theme: 'dark' });
+    }
+
+    const createComponent = <T>(type: Type<T>): T => {
+      const fixture = TestBed.createComponent(type);
+      fixture.detectChanges();
+      return fixture.componentInstance;
+    };
+
+    const failSetItem = () => {
+      jest.mocked(window.localStorage.setItem).mockImplementation(() => {
+        throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      });
+    };
+
+    const expectReported = (key: string, causeType: abstract new (...args: any[]) => unknown) => {
+      expect(handleError).toHaveBeenCalledTimes(1);
+
+      const [error] = handleError.mock.calls[0];
+      expect(error.message).toBe(`[storage] Failed to read "${key}"`);
+      expect(error.cause).toBeInstanceOf(causeType);
+    };
+
+    it('should fall back to the initial value when the stored value is not valid JSON', () => {
+      mockLocalStorage['settings'] = '{"theme":';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expectReported('settings', SyntaxError);
+      expect(mockLocalStorage['settings']).toBe('{"theme":');
+    });
+
+    it('should fall back when an object default reads a non-object value', () => {
+      mockLocalStorage['settings'] = '"light"';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expectReported('settings', TypeError);
+    });
+
+    it('should fall back when a number cannot be parsed', () => {
+      mockLocalStorage['count'] = 'abc';
+
+      expect(createComponent(CountComponent).count()).toBe(0);
+      expectReported('count', SyntaxError);
+    });
+
+    it('should fall back when a date cannot be parsed', () => {
+      mockLocalStorage['lastVisit'] = 'yesterday';
+
+      expect(createComponent(LastVisitComponent).lastVisit()).toEqual(new Date('2024-01-01'));
+      expectReported('lastVisit', SyntaxError);
+    });
+
+    it('should fall back when the initial value cannot be written', () => {
+      // A non-empty storage that rejects writes is full, which `storage()` still treats as available.
+      mockLocalStorage['other'] = 'value';
+      failSetItem();
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expectReported('settings', DOMException);
+    });
+
+    it('should fall back when a reactive key points to an unreadable value', () => {
+      mockLocalStorage['first'] = '{"theme":"light"}';
+      mockLocalStorage['second'] = '{"theme":';
+      const fixture = TestBed.createComponent(ReactiveKeyComponent);
+      fixture.detectChanges();
+
+      fixture.componentInstance.keySignal.set('second');
+      fixture.detectChanges();
+
+      expect(fixture.componentInstance.value()).toEqual({ theme: 'dark' });
+      expectReported('second', SyntaxError);
+    });
+
+    it('should keep the current value when a synced value cannot be read', () => {
+      const component = createComponent(SettingsComponent);
+      component.settings.set({ theme: 'light' });
+
+      const storageEvent = new StorageEvent('storage');
+      Object.defineProperties(storageEvent, {
+        key: { value: 'settings' },
+        newValue: { value: '{"theme":' },
+        oldValue: { value: '{"theme":"light"}' },
+        storageArea: { value: window.localStorage },
+      });
+      window.dispatchEvent(storageEvent);
+
+      expect(component.settings()).toEqual({ theme: 'light' });
+      expectReported('settings', SyntaxError);
+    });
+
+    it('should still throw when set() cannot write', () => {
+      const component = createComponent(SettingsComponent);
+      failSetItem();
+
+      expect(() => component.settings.set({ theme: 'light' })).toThrow('Quota exceeded');
+      expect(handleError).not.toHaveBeenCalled();
+    });
+
+    it('should support a custom ErrorHandler that itself uses storage()', () => {
+      TestBed.overrideProvider(ErrorHandler, {
+        useFactory: () => {
+          const lastError = storage('lastError', '');
+          return { handleError: (error: Error) => lastError.set(error.message) };
+        },
+      });
+      mockLocalStorage['settings'] = '{"theme":';
+
+      expect(createComponent(SettingsComponent).settings()).toEqual({ theme: 'dark' });
+      expect(mockLocalStorage['lastError']).toBe('[storage] Failed to read "settings"');
     });
   });
 
