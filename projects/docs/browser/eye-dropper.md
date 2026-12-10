@@ -57,7 +57,6 @@ The `eyeDropper()` function returns an `EyeDropperRef`:
 |---------------|-----------------------|--------------------------------------------|
 | `isSupported` | `Signal<boolean>`     | Whether EyeDropper API is supported        |
 | `value`       | `Signal<string>`      | Current selected color in sRGB hex format  |
-| `sRGBHex`     | `Signal<string>`      | **Deprecated** — use `value` instead       |
 | `open`        | `() => Promise<void>` | Open the eyedropper tool to select a color |
 | `close`       | `() => void`          | Cancel the active eyedropper operation     |
 
@@ -126,8 +125,6 @@ interface EyeDropperOptions extends WithInjector {
 interface EyeDropperRef {
   readonly isSupported: Signal<boolean>;
   readonly value: Signal<string>;
-  /** @deprecated Use `value` instead. */
-  readonly sRGBHex: Signal<string>;
   readonly open: () => Promise<void>;
   readonly close: () => void;
 }

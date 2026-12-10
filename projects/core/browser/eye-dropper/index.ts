@@ -26,13 +26,6 @@ export interface EyeDropperRef {
   readonly value: Signal<string>;
 
   /**
-   * The most recently selected color in sRGB hex format (e.g. `#ff0000`).
-   *
-   * @deprecated Use `value` instead. Will be removed in 1.0.
-   */
-  readonly sRGBHex: Signal<string>;
-
-  /**
    * Open the eyedropper tool and wait for the user to select a color.
    *
    * @see [EyeDropper: open() on MDN](https://developer.mozilla.org/en-US/docs/Web/API/EyeDropper/open)
@@ -81,12 +74,9 @@ export function eyeDropper(options?: EyeDropperOptions): EyeDropperRef {
     const isSupported = constSignal(isBrowser && 'EyeDropper' in window);
 
     if (!isSupported()) {
-      const value = constSignal('');
-
       return {
         isSupported,
-        value,
-        sRGBHex: value,
+        value: constSignal(''),
         open: NOOP_ASYNC_FN,
         close: NOOP_FN,
       };
@@ -119,12 +109,9 @@ export function eyeDropper(options?: EyeDropperOptions): EyeDropperRef {
 
     onCleanup(close);
 
-    const readonlyValue = value.asReadonly();
-
     return {
       isSupported,
-      value: readonlyValue,
-      sRGBHex: readonlyValue,
+      value: value.asReadonly(),
       open,
       close,
     };

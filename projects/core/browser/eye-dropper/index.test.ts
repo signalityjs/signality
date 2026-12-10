@@ -54,23 +54,12 @@ describe(eyeDropper.name, () => {
     expect(component.picker.value()).toBe('#0000ff');
   });
 
-  it('should keep the deprecated sRGBHex as an alias of value', async () => {
-    const component = createComponent();
-    mockEyeDropper.open.mockResolvedValue({ sRGBHex: '#ff0000' });
-
-    await component.picker.open();
-
-    expect(component.picker.sRGBHex).toBe(component.picker.value);
-    expect(component.picker.sRGBHex()).toBe('#ff0000');
-  });
-
-  it('should keep the deprecated sRGBHex as an alias of value when unsupported', () => {
+  it('should return an empty value when unsupported', () => {
     delete (window as any).EyeDropper;
 
     const component = createComponent();
 
     expect(component.picker.isSupported()).toBe(false);
     expect(component.picker.value()).toBe('');
-    expect(component.picker.sRGBHex).toBe(component.picker.value);
   });
 });
