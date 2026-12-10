@@ -76,19 +76,18 @@ Available modifiers:
 - `onKey.stop(...)` - calls `event.stopPropagation()` on matching events
 - `onKey.once(...)` - destroys the listener after the first matching event
 - `onKey.capture(...)` - registers the underlying listener in the capture phase
-- `onKey.passive(...)` - registers the underlying listener as passive (replaces the deprecated `passive` option; incompatible with `prevent`)
+- `onKey.passive(...)` - registers the underlying listener as passive (incompatible with `prevent`)
 
 ## Options
 
 The `OnKeyOptions` extends `WithInjector`:
 
-| Option      | Type                                                                                                                | Default     | Description                                                    |
-|-------------|---------------------------------------------------------------------------------------------------------------------|-------------|----------------------------------------------------------------|
-| `target`    | [`MaybeElementSignal<HTMLElement>`](/reference/utility-types#maybeelementsignal-lt-type-gt) `\| Window \| Document` | `window`    | Event target to listen on                                      |
-| `eventName` | `'keydown' \| 'keyup'`                                                                                              | `'keydown'` | Keyboard event to listen for                                   |
-| `passive`   | `boolean`                                                                                                           | `false`     | **Deprecated** — use the `onKey.passive(...)` modifier instead |
-| `dedupe`    | [`MaybeSignal<boolean>`](/reference/utility-types#maybesignal-lt-type-gt)                                           | `false`     | Ignore repeated events while the key is held (`event.repeat`)  |
-| `injector`  | [`Injector`](https://angular.dev/api/core/Injector)                                                                 | -           | Optional injector for DI context                               |
+| Option      | Type                                                                                                                | Default     | Description                                                   |
+|-------------|---------------------------------------------------------------------------------------------------------------------|-------------|---------------------------------------------------------------|
+| `target`    | [`MaybeElementSignal<HTMLElement>`](/reference/utility-types#maybeelementsignal-lt-type-gt) `\| Window \| Document` | `window`    | Event target to listen on                                     |
+| `eventName` | `'keydown' \| 'keyup'`                                                                                              | `'keydown'` | Keyboard event to listen for                                  |
+| `dedupe`    | [`MaybeSignal<boolean>`](/reference/utility-types#maybesignal-lt-type-gt)                                           | `false`     | Ignore repeated events while the key is held (`event.repeat`) |
+| `injector`  | [`Injector`](https://angular.dev/api/core/Injector)                                                                 | -           | Optional injector for DI context                              |
 
 ## Return Value
 
@@ -191,8 +190,6 @@ type KeyFilter = MaybeSignal<string | string[]> | KeyPredicate;
 interface OnKeyOptions extends WithInjector {
   readonly target?: MaybeElementSignal<HTMLElement> | Window | Document;
   readonly eventName?: 'keydown' | 'keyup';
-  /** @deprecated Use the `onKey.passive(...)` modifier instead. */
-  readonly passive?: boolean;
   readonly dedupe?: MaybeSignal<boolean>;
 }
 
