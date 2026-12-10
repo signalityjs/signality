@@ -1,7 +1,6 @@
 import { createEnvironmentInjector, EnvironmentInjector, inject } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { IS_BROWSER, IS_SERVER } from '@signality/core/internal';
-import { FPS, fps } from '@signality/core/browser/fps';
 import { FPS_MONITOR, fpsMonitor, type FpsMonitorOptions } from './index';
 
 // One 20ms frame is 50fps; the value is refreshed every 10 frames.
@@ -116,31 +115,5 @@ describe(fpsMonitor.name, () => {
 
     expect(first).toBe(second);
     expect(first.value()).toBe(FRAME_RATE);
-  });
-
-  describe('deprecated fps', () => {
-    it('should expose fps as an alias of value', () => {
-      const monitor = TestBed.runInInjectionContext(() => fps());
-
-      renderFrames(10);
-
-      expect(monitor.fps).toBe(monitor.value);
-      expect(monitor.fps()).toBe(FRAME_RATE);
-    });
-
-    it('should resolve the FPS token to the FPS_MONITOR singleton', () => {
-      const legacy = TestBed.runInInjectionContext(() => inject(FPS));
-      const current = TestBed.runInInjectionContext(() => inject(FPS_MONITOR));
-
-      renderFrames(10);
-
-      expect(legacy.value).toBe(current.value);
-      expect(legacy.fps).toBe(current.value);
-      expect(legacy.fps()).toBe(FRAME_RATE);
-
-      legacy.stop();
-
-      expect(current.isRunning()).toBe(false);
-    });
   });
 });
