@@ -25,6 +25,7 @@ export interface StorageOptions<T> extends CreateSignalOptions<T>, WithInjector 
    * - `Map` → JSON array of entries
    * - `Set` → JSON array
    * - `object/array` → JSON serialization
+   * - `null/undefined` → nothing to infer from, values are stored with `String()`
    *
    * @example
    * ```typescript
@@ -141,6 +142,15 @@ export function storage<T>(
     }
 
     const targetStorage = type === 'local' ? window.localStorage : window.sessionStorage;
+
+    if (ngDevMode && initialValue == null && !options?.serializer) {
+      console.warn(
+        `[storage] The initial value for "${toValue(key)}" is ${initialValue}, so the serializer ` +
+          'cannot be inferred and values are stored with `String()`. ' +
+          'Pass a `serializer` (e.g. `Serializers.object`) to store anything other than strings.'
+      );
+    }
+
     const serializer = resolveSerializer(initialValue, options);
 
     const processValue = (storedValue: T) => {

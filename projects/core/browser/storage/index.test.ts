@@ -1,6 +1,6 @@
-import { Component, signal } from '@angular/core';
+import { Component, signal, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { storage } from './index';
+import { Serializers, storage } from './index';
 
 describe(storage.name, () => {
   let mockLocalStorage: Record<string, string>;
@@ -442,6 +442,51 @@ describe(storage.name, () => {
 
       expect(writer.shared()).toBe('updated');
       expect(reader.shared()).toBe('updated');
+    });
+  });
+
+  describe('nullish initial value', () => {
+    interface User {
+      readonly name: string;
+    }
+
+    @Component({ template: '{{ user()?.name }}' })
+    class InferredComponent {
+      readonly user = storage<User | null>('user', null);
+    }
+
+    @Component({ template: '<p>{{ user()?.name }}</p>' })
+    class ExplicitComponent {
+      readonly user = storage<User | null>('user', null, { serializer: Serializers.object });
+    }
+
+    const createComponent = <T>(type: Type<T>): T => {
+      const fixture = TestBed.createComponent(type);
+      fixture.detectChanges();
+      return fixture.componentInstance;
+    };
+
+    it('should warn when no serializer is passed', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      createComponent(InferredComponent);
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"user" is null'));
+    });
+
+    it('should not warn when a serializer is passed', () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+      createComponent(ExplicitComponent);
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('should round-trip an object with an explicit serializer', () => {
+      createComponent(ExplicitComponent).user.set({ name: 'john' });
+
+      expect(mockLocalStorage['user']).toBe('{"name":"john"}');
+      expect(createComponent(ExplicitComponent).user()).toEqual({ name: 'john' });
     });
   });
 

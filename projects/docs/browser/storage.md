@@ -58,6 +58,16 @@ The utility automatically infers the appropriate serializer from the initial val
 - `Set` → JSON array
 - `object/array` → JSON serialization
 
+A `null` or `undefined` initial value carries no type, so values are stored with `String()` and an object would be saved as `[object Object]`. Pass a serializer explicitly in that case (in dev mode a warning points this out):
+
+```angular-ts
+import { storage, Serializers } from '@signality/core';
+
+readonly user = storage<User | null>('user', null, {
+  serializer: Serializers.object,
+});
+```
+
 ### Built-in serializers
 
 You can explicitly use built-in serializers via the exported `Serializers` object:
