@@ -247,6 +247,38 @@ export class SessionDemo {
 }
 ```
 
+## Read errors
+
+A stored value that can't be read doesn't break the component. This covers invalid JSON, a value a built-in serializer rejects (a number with extra characters, a boolean other than `true`/`false`, an invalid date, a non-array for `Map` or `Set`), a non-object for an object default, a non-array for an array default, and an error thrown by `mergeResolver`.
+
+- On the first read and after a reactive key change, the signal falls back to the initial value.
+- When the change comes from another tab or another `storage()` in the same document, the signal keeps its current value.
+
+In both cases the error goes to Angular's [`ErrorHandler`](https://angular.dev/api/core/ErrorHandler) as `[storage] Failed to read "<key>"`, with the original error as `cause`. The stored value is left as is until the next `set()`, so the error is reported on every load until then. To handle it yourself, catch inside a custom serializer:
+
+```angular-ts
+const settings = storage('settings', defaultSettings, {
+  serializer: {
+    write: value => JSON.stringify(value),
+    read: raw => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return defaultSettings;
+      }
+    },
+  },
+});
+```
+
+When the key is missing and the initial value can't be written because storage is full, the signal still starts with the initial value and the error is reported as `[storage] Failed to write the initial value for "<key>"`. An initial value that can't be serialized at all, such as `new Date(NaN)`, still throws.
+
+Writes through `set()` and `update()` throw, for example with `QuotaExceededError`.
+
+::: tip Testing
+In a test the error goes to the test environment's `ErrorHandler`. If that handler rethrows, as the one in jest-preset-angular's zoneless setup does, `storage()` throws in a test that seeds an unreadable value. Provide your own `ErrorHandler` to assert on the report instead.
+:::
+
 ## SSR Compatibility
 
 On the server, the utility uses an in-memory store that doesn't persist. The initial value is used, and changes are kept in memory during the request.

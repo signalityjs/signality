@@ -1,4 +1,11 @@
-import { type CreateSignalOptions, isSignal, signal, type WritableSignal } from '@angular/core';
+import {
+  type CreateSignalOptions,
+  ErrorHandler,
+  Injector,
+  isSignal,
+  signal,
+  type WritableSignal,
+} from '@angular/core';
 import { isPlainObject, setupContext } from '@signality/core/internal';
 import { toValue } from '@signality/core/utilities';
 import type { MaybeSignal, WithInjector } from '@signality/core/types';
@@ -101,6 +108,11 @@ interface StorageEventLike {
  * @param options - Configuration options
  * @returns A WritableSignal that automatically syncs with storage
  *
+ * @remarks
+ * A stored value that can't be read does not throw. The signal falls back to `initialValue`,
+ * or keeps its current value when the change comes from another tab or another `storage()`,
+ * and the error is passed to Angular's `ErrorHandler`. Writes through `set()`/`update()` throw.
+ *
  * @example
  * Basic usage with automatic serialization:
  * ```typescript
@@ -134,14 +146,12 @@ export function storage<T>(
 ): WritableSignal<T> {
   const { runInContext } = setupContext(options?.injector, storage);
 
-  return runInContext(({ isServer }) => {
+  return runInContext(({ isServer, injector }) => {
     const type = options?.type ?? 'local';
 
     if (isServer || !storageAvailable(type)) {
       return signal(initialValue, options);
     }
-
-    const targetStorage = type === 'local' ? window.localStorage : window.sessionStorage;
 
     if (ngDevMode && initialValue == null && !options?.serializer) {
       console.warn(
@@ -151,40 +161,79 @@ export function storage<T>(
       );
     }
 
+    const targetStorage = type === 'local' ? window.localStorage : window.sessionStorage;
     const serializer = resolveSerializer(initialValue, options);
 
-    const processValue = (storedValue: T) => {
+    function handleError(message: string, cause: unknown): void {
+      const error = new Error(`[storage] ${message}`, { cause });
+      const errorHandler = getErrorHandler(injector);
+
+      if (errorHandler) {
+        errorHandler.handleError(error);
+      } else {
+        // The ErrorHandler is still being created, and its own `storage()` failed.
+        console.error(error);
+      }
+    }
+
+    const parseValue = (raw: string): T => {
+      const storedValue = serializer.read(raw);
+
       if (options?.mergeResolver) {
         return options.mergeResolver(storedValue, initialValue);
       }
 
       if (isPlainObject(initialValue)) {
+        if (!isPlainObject(storedValue)) {
+          throw new TypeError('The stored value is not an object');
+        }
         return { ...initialValue, ...storedValue };
+      }
+
+      if (Array.isArray(initialValue) && !Array.isArray(storedValue)) {
+        throw new TypeError('The stored value is not an array');
       }
 
       return storedValue;
     };
 
     const readValue = (storageKey: string): T => {
-      const raw = targetStorage.getItem(storageKey);
-
-      if (raw === null) {
-        if (initialValue != null) {
-          writeValue(initialValue);
+      try {
+        const raw = targetStorage.getItem(storageKey);
+        if (raw !== null) {
+          return parseValue(raw);
         }
+      } catch (error) {
+        handleError(`Failed to read "${storageKey}"`, error);
         return initialValue;
       }
 
-      return processValue(serializer.read(raw));
+      if (initialValue != null) {
+        try {
+          writeValue(initialValue);
+        } catch (error) {
+          if (error instanceof DOMException) {
+            // Quota exceeded or access denied: caused by the browser, not by the caller's code.
+            handleError(`Failed to write the initial value for "${storageKey}"`, error);
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      return initialValue;
     };
 
     const dispatchStorageEvent = (
       key: string,
       oldValue: string | null,
       newValue: string | null
-    ) => {
-      const detail: StorageEventLike = { key, oldValue, newValue, storageArea: targetStorage };
-      window.dispatchEvent(new CustomEvent<StorageEventLike>(STORAGE_EVENT_NAME, { detail }));
+    ): void => {
+      window.dispatchEvent(
+        new CustomEvent<StorageEventLike>(STORAGE_EVENT_NAME, {
+          detail: { key, oldValue, newValue, storageArea: targetStorage },
+        })
+      );
     };
 
     const writeValue = (value: T): void => {
@@ -208,12 +257,20 @@ export function storage<T>(
     const syncFromEvent = (event: StorageEventLike): void => {
       const currKey = toValue(key);
 
-      if (event.key === currKey && event.storageArea === targetStorage) {
-        const newValue =
-          event.newValue === null ? initialValue : processValue(serializer.read(event.newValue));
-
-        source.set(newValue);
+      if (event.key !== currKey || event.storageArea !== targetStorage) {
+        return;
       }
+
+      let newValue: T;
+
+      try {
+        newValue = event.newValue === null ? initialValue : parseValue(event.newValue);
+      } catch (error) {
+        handleError(`Failed to read "${currKey}"`, error);
+        return;
+      }
+
+      source.set(newValue);
     };
 
     setupSync(() => {
@@ -254,10 +311,14 @@ export const Serializers = {
 
   number: {
     read: (v: string): number => {
-      if (v === 'Infinity') return Infinity;
-      if (v === '-Infinity') return -Infinity;
       if (v === 'NaN') return NaN;
-      return Number.parseFloat(v);
+
+      // `Number()` also parses 'Infinity' and rejects trailing garbage, but reads a blank string as 0.
+      const value = v.trim() === '' ? NaN : Number(v);
+      if (Number.isNaN(value)) {
+        throw new SyntaxError(`"${v}" is not a number`);
+      }
+      return value;
     },
     write: (v: number): string => {
       if (Number.isNaN(v)) return 'NaN';
@@ -268,12 +329,23 @@ export const Serializers = {
   } satisfies Serializer<number>,
 
   boolean: {
-    read: (v: string): boolean => v === 'true',
+    read: (v: string): boolean => {
+      if (v !== 'true' && v !== 'false') {
+        throw new SyntaxError(`"${v}" is not a boolean`);
+      }
+      return v === 'true';
+    },
     write: (v: boolean): string => (v ? 'true' : 'false'),
   } satisfies Serializer<boolean>,
 
   bigint: {
-    read: (v: string): bigint => BigInt(v),
+    read: (v: string): bigint => {
+      // `BigInt()` reads a blank string as 0n.
+      if (v.trim() === '') {
+        throw new SyntaxError(`"${v}" is not a bigint`);
+      }
+      return BigInt(v);
+    },
     write: (v: bigint): string => v.toString(),
   } satisfies Serializer<bigint>,
 
@@ -281,7 +353,13 @@ export const Serializers = {
    * Date serializer - uses ISO 8601 format for maximum compatibility.
    */
   date: {
-    read: (v: string): Date => new Date(v),
+    read: (v: string): Date => {
+      const date = new Date(v);
+      if (Number.isNaN(date.getTime())) {
+        throw new SyntaxError(`"${v}" is not a valid date`);
+      }
+      return date;
+    },
     write: (v: Date): string => v.toISOString(),
   } satisfies Serializer<Date>,
 
@@ -291,12 +369,12 @@ export const Serializers = {
   } satisfies Serializer<unknown>,
 
   map: {
-    read: <K, V>(v: string): Map<K, V> => new Map(JSON.parse(v)),
+    read: <K, V>(v: string): Map<K, V> => new Map(parseArray<[K, V]>(v)),
     write: <K, V>(v: Map<K, V>): string => JSON.stringify([...v.entries()]),
   } satisfies Serializer<Map<unknown, unknown>>,
 
   set: {
-    read: <T>(v: string): Set<T> => new Set(JSON.parse(v)),
+    read: <T>(v: string): Set<T> => new Set(parseArray<T>(v)),
     write: <T>(v: Set<T>): string => JSON.stringify([...v]),
   } satisfies Serializer<Set<unknown>>,
 
@@ -347,6 +425,23 @@ function inferSerializerType<T>(value: T): keyof typeof Serializers {
       return 'object';
     default:
       return 'any';
+  }
+}
+
+function parseArray<T>(v: string): T[] {
+  const value: unknown = JSON.parse(v);
+  if (!Array.isArray(value)) {
+    throw new TypeError(`"${v}" is not an array`);
+  }
+  return value;
+}
+
+// Resolved lazily: a custom ErrorHandler may itself depend on `storage()`.
+function getErrorHandler(injector: Injector): ErrorHandler | null {
+  try {
+    return injector.get(ErrorHandler);
+  } catch {
+    return null;
   }
 }
 
