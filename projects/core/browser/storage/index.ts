@@ -1,6 +1,7 @@
 import {
   type CreateSignalOptions,
   ErrorHandler,
+  Injector,
   isSignal,
   signal,
   type WritableSignal,
@@ -152,8 +153,6 @@ export function storage<T>(
       return signal(initialValue, options);
     }
 
-    const targetStorage = type === 'local' ? window.localStorage : window.sessionStorage;
-
     if (ngDevMode && initialValue == null && !options?.serializer) {
       console.warn(
         `[storage] The initial value for "${toValue(key)}" is ${initialValue}, so the serializer ` +
@@ -162,31 +161,30 @@ export function storage<T>(
       );
     }
 
+    const targetStorage = type === 'local' ? window.localStorage : window.sessionStorage;
     const serializer = resolveSerializer(initialValue, options);
 
-    // Resolved lazily: a custom ErrorHandler may itself depend on `storage()`.
-    const reportError = (message: string, cause: unknown): void => {
+    function handleError(message: string, cause: unknown): void {
       const error = new Error(`[storage] ${message}`, { cause });
-      let errorHandler: ErrorHandler;
+      const errorHandler = getErrorHandler(injector);
 
-      try {
-        errorHandler = injector.get(ErrorHandler);
-      } catch {
+      if (errorHandler) {
+        errorHandler.handleError(error);
+      } else {
         // The ErrorHandler is still being created, and its own `storage()` failed.
         console.error(error);
-        return;
       }
+    }
 
-      errorHandler.handleError(error);
-    };
+    const parseValue = (raw: string): T => {
+      const storedValue = serializer.read(raw);
 
-    const processValue = (storedValue: T) => {
       if (options?.mergeResolver) {
         return options.mergeResolver(storedValue, initialValue);
       }
 
       if (isPlainObject(initialValue)) {
-        if (typeof storedValue !== 'object' || storedValue === null || Array.isArray(storedValue)) {
+        if (!isPlainObject(storedValue)) {
           throw new TypeError('The stored value is not an object');
         }
         return { ...initialValue, ...storedValue };
@@ -202,12 +200,11 @@ export function storage<T>(
     const readValue = (storageKey: string): T => {
       try {
         const raw = targetStorage.getItem(storageKey);
-
         if (raw !== null) {
-          return processValue(serializer.read(raw));
+          return parseValue(raw);
         }
       } catch (error) {
-        reportError(`Failed to read "${storageKey}"`, error);
+        handleError(`Failed to read "${storageKey}"`, error);
         return initialValue;
       }
 
@@ -215,11 +212,12 @@ export function storage<T>(
         try {
           writeValue(initialValue);
         } catch (error) {
-          // A full or blocked storage is recoverable; an initial value that can't be serialized is a bug.
-          if (!(error instanceof DOMException)) {
+          if (error instanceof DOMException) {
+            // Quota exceeded or access denied: caused by the browser, not by the caller's code.
+            handleError(`Failed to write the initial value for "${storageKey}"`, error);
+          } else {
             throw error;
           }
-          reportError(`Failed to write the initial value for "${storageKey}"`, error);
         }
       }
 
@@ -230,9 +228,12 @@ export function storage<T>(
       key: string,
       oldValue: string | null,
       newValue: string | null
-    ) => {
-      const detail: StorageEventLike = { key, oldValue, newValue, storageArea: targetStorage };
-      window.dispatchEvent(new CustomEvent<StorageEventLike>(STORAGE_EVENT_NAME, { detail }));
+    ): void => {
+      window.dispatchEvent(
+        new CustomEvent<StorageEventLike>(STORAGE_EVENT_NAME, {
+          detail: { key, oldValue, newValue, storageArea: targetStorage },
+        })
+      );
     };
 
     const writeValue = (value: T): void => {
@@ -263,10 +264,9 @@ export function storage<T>(
       let newValue: T;
 
       try {
-        newValue =
-          event.newValue === null ? initialValue : processValue(serializer.read(event.newValue));
+        newValue = event.newValue === null ? initialValue : parseValue(event.newValue);
       } catch (error) {
-        reportError(`Failed to read "${currKey}"`, error);
+        handleError(`Failed to read "${currKey}"`, error);
         return;
       }
 
@@ -301,15 +301,6 @@ export function storage<T>(
       { equal: options?.equal }
     );
   });
-}
-
-// `new Map()`/`new Set()` accept `null` and strings, so check for an array first.
-function parseArray<T>(v: string): T[] {
-  const value: unknown = JSON.parse(v);
-  if (!Array.isArray(value)) {
-    throw new TypeError(`"${v}" is not an array`);
-  }
-  return value;
 }
 
 export const Serializers = {
@@ -434,6 +425,23 @@ function inferSerializerType<T>(value: T): keyof typeof Serializers {
       return 'object';
     default:
       return 'any';
+  }
+}
+
+function parseArray<T>(v: string): T[] {
+  const value: unknown = JSON.parse(v);
+  if (!Array.isArray(value)) {
+    throw new TypeError(`"${v}" is not an array`);
+  }
+  return value;
+}
+
+// Resolved lazily: a custom ErrorHandler may itself depend on `storage()`.
+function getErrorHandler(injector: Injector): ErrorHandler | null {
+  try {
+    return injector.get(ErrorHandler);
+  } catch {
+    return null;
   }
 }
 
